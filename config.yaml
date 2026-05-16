@@ -1,0 +1,134 @@
+# ─── Job Intelligence Pipeline — User Configuration ───────────────────────────
+# Edit this file to customise what jobs you see.
+# After editing, run: python main.py run --dry-run  to preview results.
+
+user:
+  # Job titles you are looking for. Used for filtering AND auto-discovery.
+  # The pipeline accepts fuzzy matches (e.g. "Backend Eng" matches "Backend Engineer").
+  target_titles:
+    - "Backend Engineer"
+    - "Software Engineer"
+    - "Python Developer"
+    - "Full Stack Engineer"
+    - "ML Engineer"
+
+  # Locations to accept. Leave empty ([]) to accept ALL locations.
+  # "Remote" always matches jobs that say "Remote", "Anywhere", "Worldwide".
+  target_locations:
+    - "Remote"
+    - "India"
+    # - "San Francisco"
+    # - "New York"
+
+  # Experience level filter. Options: junior | mid | senior | any
+  # Currently used as metadata — future filter enhancement.
+  experience_level:
+    - "mid"
+    - "senior"
+
+  # Companies to NEVER show (case-insensitive exact match on company name).
+  blacklist_companies:
+    []
+    # - "Amazon"
+    # - "Uber"
+
+  # Keywords that disqualify a job if found in title or description.
+  blacklist_keywords:
+    []
+    # - "10+ years"
+    # - "US citizens only"
+    # - "security clearance"
+
+
+sources:
+  greenhouse: true      # 40+ top tech companies via ATS JSON
+  lever: true           # 20+ top tech companies via ATS JSON
+  hackernews: true      # Monthly HN "Who is Hiring?" thread
+  remoteok: true        # RemoteOK public API (remote-only jobs)
+  workatastartup: true  # YC Work at a Startup board
+
+
+scoring:
+  # Minimum score for a job to be stored and considered for posting.
+  # Range: 0.0 – 1.0. Lower = more results, higher = stricter matching.
+  similarity_threshold: 0.45
+
+  # Weights for the 3-component score (title cosine + description cosine + skill Jaccard).
+  # These are auto-normalised if they don't sum to exactly 1.0.
+  title_weight: 0.40        # cosine similarity: job title vs your resume
+  description_weight: 0.45  # cosine similarity: job description vs your resume
+  skills_weight: 0.15       # Jaccard keyword overlap of skills
+
+  # Filter out jobs that contain ONLY junior signals (entry-level, new grad, etc.)
+  # when your experience_level is set to mid or senior.
+  experience_level_filter: true
+
+
+companies:
+  # "manual"  — only scrape companies in custom_list below
+  # "auto"    — auto-discover companies via Greenhouse/Lever directories
+  #             that have roles matching your target_titles (cached weekly)
+  # "both"    — merge auto-discovered + custom_list
+  mode: "manual"
+
+  # Custom Greenhouse AND Lever slugs to always include.
+  # Find a slug: the part after the last / in boards.greenhouse.io/SLUG or jobs.lever.co/SLUG
+  custom_list:
+    # Greenhouse
+    - stripe
+    - notion
+    - figma
+    - linear
+    - vercel
+    - supabase
+    - openai
+    - anthropic
+    - scale
+    - huggingface
+    - mistral
+    - perplexity
+    - cohere
+    - airbnb
+    - coinbase
+    - brex
+    - rippling
+    - retool
+    # Lever
+    - netflix
+    - spotify
+    - discord
+    - canva
+    - databricks
+    - snowflake
+    - airtable
+    - loom
+    - miro
+    - zapier
+    - webflow
+    - framer
+    - ramp
+    - carta
+    - lattice
+
+
+telegram:
+  enabled: true
+
+  # Number of top-scored jobs to post per pipeline run.
+  max_jobs_per_batch: 25
+
+  # Minimum final_score to post to Telegram (can differ from similarity_threshold).
+  # Increase this to reduce noise. Decrease to see more jobs.
+  min_score_to_post: 0.50
+
+
+pipeline:
+  # How often the scheduled run fires (hours). Only relevant when not using --run-once.
+  run_every_hours: 6
+
+  # Set to true to print results to console instead of posting to Telegram.
+  # Equivalent to --dry-run flag.
+  dry_run: false
+
+  # Python logging level: DEBUG | INFO | WARNING | ERROR
+  log_level: "INFO"

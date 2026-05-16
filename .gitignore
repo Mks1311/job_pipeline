@@ -1,0 +1,60 @@
+```gitignore
+# Environment & secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Resume (personal data)
+resume.txt
+resume.pdf
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+logs/
+pipeline.log
+
+# Cache & discovered data
+discovered_companies.json
+__pycache__/
+*.py[cod]
+*.pyo
+.cache/
+
+# Sentence-transformers model cache
+.cache/
+models/
+~/.cache/huggingface/
+
+# Virtual environment
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Python packaging
+*.egg-info/
+dist/
+build/
+*.egg
+MANIFEST
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+```
