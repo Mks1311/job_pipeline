@@ -89,6 +89,9 @@ def cmd_discover(args: argparse.Namespace) -> None:
     import database
     database.init_db()
 
+    print(cfg.target_titles)
+    print(cfg)
+
     from company_discovery import CompanyDiscovery
     result = CompanyDiscovery(target_titles=cfg.target_titles).run_discovery()
 
@@ -101,7 +104,7 @@ def cmd_discover(args: argparse.Namespace) -> None:
         print(f"\n  Top Greenhouse: {', '.join(result['greenhouse'][:10])}")
     if result["lever"]:
         print(f"  Top Lever:      {', '.join(result['lever'][:10])}")
-    print()
+    print(result)
 
 
 def cmd_backfill(args: argparse.Namespace) -> None:

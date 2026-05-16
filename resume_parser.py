@@ -65,14 +65,14 @@ def print_resume_summary(summary: dict) -> None:
     """Print a formatted resume analysis to stdout at startup."""
     skills = sorted(summary["skills"])
     print("\n" + "=" * 55)
-    print("  📄 RESUME ANALYSIS")
+    print("  RESUME ANALYSIS")
     print("=" * 55)
-    print(f"  🔧 Skills detected ({len(skills)}):")
+    print(f"  Skills detected ({len(skills)}):")
     for i in range(0, len(skills), 8):
         print("     " + ", ".join(skills[i:i + 8]))
-    print(f"  📅 Experience: ~{summary['years_experience']} year(s)")
+    print(f"  Experience: ~{summary['years_experience']} year(s)")
     if summary["detected_titles"]:
-        print(f"  💼 Titles: {', '.join(list(summary['detected_titles'])[:5])}")
+        print(f"  Titles: {', '.join(list(summary['detected_titles'])[:5])}")
     print("=" * 55 + "\n")
 
 

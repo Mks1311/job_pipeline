@@ -81,7 +81,7 @@ class CompanyDiscovery(BaseScraper):
         gh = [c.slug for c in get_relevant_companies("greenhouse")]
         lv = [c.slug for c in get_relevant_companies("lever")]
         logger.info("Discovery complete: %d Greenhouse, %d Lever relevant companies.", len(gh), len(lv))
-        return {"greenhouse": gh, "lever": lv}
+        return {"greenhouse": gh, "lever": lv} 
 
     # ─── Discovery sources ────────────────────────────────────────────────────
 

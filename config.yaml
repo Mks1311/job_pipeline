@@ -11,6 +11,15 @@ user:
     - "Python Developer"
     - "Full Stack Engineer"
     - "ML Engineer"
+    - "Software Developer"
+    - "Frontend Developer"
+    - "Node.js Developer"
+    - "React Developer"
+    - "Next.js Developer"
+    - "Svelte Developer"
+    - "Angular Developer"
+    - "Vue.js Developer"
+    - "Django Developer"
 
   # Locations to accept. Leave empty ([]) to accept ALL locations.
   # "Remote" always matches jobs that say "Remote", "Anywhere", "Worldwide".
@@ -24,7 +33,8 @@ user:
   # Currently used as metadata — future filter enhancement.
   experience_level:
     - "mid"
-    - "senior"
+    - "junior"
+
 
   # Companies to NEVER show (case-insensitive exact match on company name).
   blacklist_companies:
@@ -61,7 +71,7 @@ scoring:
 
   # Filter out jobs that contain ONLY junior signals (entry-level, new grad, etc.)
   # when your experience_level is set to mid or senior.
-  experience_level_filter: true
+  experience_level_filter: false
 
 
 companies:
@@ -69,7 +79,7 @@ companies:
   # "auto"    — auto-discover companies via Greenhouse/Lever directories
   #             that have roles matching your target_titles (cached weekly)
   # "both"    — merge auto-discovered + custom_list
-  mode: "manual"
+  mode: "both"
 
   # Custom Greenhouse AND Lever slugs to always include.
   # Find a slug: the part after the last / in boards.greenhouse.io/SLUG or jobs.lever.co/SLUG
