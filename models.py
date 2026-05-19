@@ -30,15 +30,12 @@ class Job:
 
 @dataclass
 class Company:
-    """A company discovered for Greenhouse or Lever scraping."""
+    """A company tracked for Greenhouse or Lever scraping."""
 
     slug: str
     ats_type: str
     name: str = ""
-    source: str = ""
-    is_relevant: int = 0
-    job_count: int = 0
-    relevance_checked_at: Optional[str] = None
+    added_at: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON cache."""

@@ -20,7 +20,7 @@ A self-hosted, fully automated job scraping and matching pipeline. It:
 
 - [x] Week 1 prompt written — core pipeline
 - [x] Refinement prompt written — removed LLM, upgraded matching
-- [ ] Code not yet built — prompts are ready, building in progress
+- [x] Refactored: removed broken auto-discovery, replaced with curated slug lists
 
 ---
 
@@ -31,7 +31,7 @@ job_pipeline/
 ├── .env                        # secrets, gitignored
 ├── .env.example                # template for secrets
 ├── .gitignore
-├── config.yaml                 # all user preferences live here
+├── config.yaml                 # all user preferences + company slug lists
 ├── resume.txt / resume.pdf     # user's resume, gitignored
 ├── requirements.txt
 ├── README.md
@@ -45,7 +45,6 @@ job_pipeline/
 ├── matcher.py                  # sentence-transformers embedding + weighted scoring
 ├── filter.py                   # blacklist, location, title, experience filtering
 ├── telegram_bot.py             # formats and posts job cards to Telegram
-├── company_discovery.py        # auto-discovers Greenhouse/Lever company slugs
 └── scrapers/
     ├── __init__.py
     ├── base.py                 # BaseScaper: retry, backoff, User-Agent, timeout
@@ -62,8 +61,8 @@ job_pipeline/
 
 | File | Purpose |
 |------|---------|
-| `main.py` | CLI. Commands: `run`, `run --dry-run`, `discover`, `backfill`, `stats`, `test-telegram` |
-| `pipeline.py` | Calls discover → scrape → filter → score → post in sequence |
+| `main.py` | CLI. Commands: `run`, `run --dry-run`, `backfill`, `stats`, `test-telegram` |
+| `pipeline.py` | Calls scrape -> filter -> score -> post in sequence |
 | `config_loader.py` | Reads config.yaml, validates fields, exposes typed config object |
 | `database.py` | SQLite via sqlite3. Tables: jobs, companies, runs. No ORM. |
 | `models.py` | `Job` and `Company` dataclasses used across all modules |
@@ -72,13 +71,12 @@ job_pipeline/
 | `matcher.py` | Embeds resume once at startup. Scores each job using weighted formula |
 | `filter.py` | Pre-scoring filter: title fuzzy match, location, blacklist, experience level |
 | `telegram_bot.py` | Posts formatted job cards. Tracks posted_to_telegram in DB |
-| `company_discovery.py` | Scrapes Greenhouse + Lever public indexes, YC list, RemoteOK for company slugs |
 | `scrapers/base.py` | BaseScaper class: exponential backoff, jitter, 15s timeout, graceful 404 handling |
 | `scrapers/greenhouse.py` | Hits `boards.greenhouse.io/{slug}/jobs.json` for each company slug |
 | `scrapers/lever.py` | Hits `api.lever.co/v0/postings/{slug}?mode=json` for each company slug |
 | `scrapers/hackernews.py` | Finds latest "Who's Hiring" thread via Algolia, parses all comments |
 | `scrapers/remoteok.py` | Hits `remoteok.com/api` (JSON), extracts jobs |
-| `scrapers/workatastartup.py` | Scrapes YC's job board via BeautifulSoup |
+| `scrapers/workatastartup.py` | Scrapes YC's job board directly at workatastartup.com/jobs |
 
 ---
 
@@ -90,17 +88,19 @@ job_pipeline/
 | Lever ATS | Public JSON API per company slug | None |
 | Hacker News Who's Hiring | Algolia API + Firebase API | None |
 | RemoteOK | Public JSON API | None |
-| Work at a Startup (YC) | HTML scraping | None |
+| Work at a Startup (YC) | HTML scraping (jobs page) | None |
 
-### Company Auto-Discovery Sources
-- `boards.greenhouse.io` — paginate to get all Greenhouse companies
-- `jobs.lever.co` — scrape to get all Lever companies
-- `workatastartup.com/companies` — YC company list
-- `remoteok.com/api` — extract unique companies from live jobs
-- GitHub community-maintained ATS slug lists (fallback)
+### Adding Companies
 
-After discovery, companies are filtered: only keep ones with at least 1 job
-matching the user's target_titles. Stored in `companies` table, re-checked weekly.
+Company slugs are curated in `config.yaml` under `companies.greenhouse` and
+`companies.lever`. No auto-discovery — user adds/removes slugs manually.
+
+To find a slug:
+- **Greenhouse:** `https://boards.greenhouse.io/{slug}/jobs` — slug is the path segment
+- **Lever:** `https://jobs.lever.co/{slug}` — slug is the path segment
+
+Go to a company's careers page, click "Apply", and check the URL to determine
+which ATS they use.
 
 ---
 
@@ -109,9 +109,9 @@ matching the user's target_titles. Stored in `companies` table, re-checked weekl
 Three-component weighted formula, all computed locally:
 
 ```
-title_score  = cosine_similarity(embed(job.title), embed(resume))        × 0.40
-desc_score   = cosine_similarity(embed(job.description[:1000]), embed(resume)) × 0.45
-skills_score = jaccard(resume_skills ∩ job_skills, resume_skills ∪ job_skills) × 0.15
+title_score  = cosine_similarity(embed(job.title), embed(resume))        x 0.40
+desc_score   = cosine_similarity(embed(job.description[:1000]), embed(resume)) x 0.45
+skills_score = jaccard(resume_skills, job_skills)                        x 0.15
 
 final_score  = title_score + desc_score + skills_score
 ```
@@ -127,12 +127,12 @@ final_score  = title_score + desc_score + skills_score
 ## Filtering Pipeline (runs before scoring to save compute)
 
 Order of filters applied to each job:
-1. Already in DB? → skip (deduped by apply_url)
-2. Title fuzzy-matches any `target_titles`? (rapidfuzz, threshold 60) → keep if yes
-3. Location matches `target_locations`? (if list is non-empty) → keep if yes
-4. Company in `blacklist_companies`? → drop
-5. Description/title contains `blacklist_keywords`? → drop
-6. Experience level signals match `experience_level` config? → drop mismatches
+1. Already in DB? -> skip (deduped by apply_url)
+2. Title fuzzy-matches any `target_titles`? (rapidfuzz, threshold 60) -> keep if yes
+3. Location matches `target_locations`? (if list is non-empty) -> keep if yes
+4. Company in `blacklist_companies`? -> drop
+5. Description/title contains `blacklist_keywords`? -> drop
+6. Experience level signals match `experience_level` config? -> drop mismatches
 
 ---
 
@@ -158,12 +158,9 @@ created_at TEXT DEFAULT CURRENT_TIMESTAMP
 ### companies table
 ```sql
 slug TEXT PRIMARY KEY,
+ats_type TEXT,                 -- 'greenhouse' or 'lever'
 name TEXT,
-ats_type TEXT,                 -- greenhouse / lever
-source TEXT,                   -- where discovered
-relevant INTEGER DEFAULT 0,
-last_checked TEXT,
-job_count INTEGER DEFAULT 0
+added_at TEXT DEFAULT CURRENT_TIMESTAMP
 ```
 
 ### runs table
@@ -210,8 +207,14 @@ scoring:
   experience_level_filter: true
 
 companies:
-  mode: "auto"                 # auto / manual / both
-  custom_list: []              # extra slugs to always include
+  greenhouse:                  # Greenhouse ATS slugs
+    - stripe
+    - openai
+    - anthropic
+  lever:                       # Lever ATS slugs
+    - netflix
+    - spotify
+    - discord
 
 telegram:
   enabled: true
@@ -242,21 +245,21 @@ No other API keys required.
 
 **Batch header:**
 ```
-━━━━━━━━━━━━━━━━━━━━━
-🔍 Job Scan — {datetime}
-📊 {N} new matches | {total} checked
-━━━━━━━━━━━━━━━━━━━━━
+---
+Job Scan — {datetime}
+{N} new matches | {total} checked
+---
 ```
 
 **Each job card:**
 ```
-🎯 *87% match*
+87% match
 *Senior Backend Engineer*
-🏢 Stripe · Remote
-📂 Infrastructure
-🛠 Skills: python, postgres, docker, redis, aws
-🔗 [Apply Here](https://...)
-📅 Greenhouse · 2 days ago
+Stripe - Remote
+Infrastructure
+Skills: python, postgres, docker, redis, aws
+[Apply Here](https://...)
+Greenhouse - 2 days ago
 ```
 
 ---
@@ -282,7 +285,6 @@ No other API keys required.
 ```bash
 python main.py run              # full pipeline
 python main.py run --dry-run    # print top 10 to console, skip Telegram
-python main.py discover         # only run company discovery
 python main.py backfill         # re-score all existing DB jobs
 python main.py stats            # print DB stats + score distribution
 python main.py test-telegram    # send test message to verify bot
@@ -298,6 +300,8 @@ python main.py test-telegram    # send test message to verify bot
 4. **No ORM** — raw sqlite3 only
 5. **Skills matching uses Jaccard on exact keywords** — not embedding, more precise
 6. **Resume embedded once at startup** — not per job
+7. **No auto-discovery** — company slugs are curated in config.yaml manually
+8. **company_discovery.py deleted** — was scraping wrong data (nav links, broken endpoints)
 
 ---
 
@@ -315,4 +319,3 @@ python main.py test-telegram    # send test message to verify bot
 
 Paste this entire file and then say exactly what you want changed or built next.
 The AI has everything it needs: structure, schema, decisions made, stack, and status.
-```

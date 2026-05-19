@@ -74,17 +74,18 @@ scoring:
   experience_level_filter: false
 
 
-companies:
-  # "manual"  — only scrape companies in custom_list below
-  # "auto"    — auto-discover companies via Greenhouse/Lever directories
-  #             that have roles matching your target_titles (cached weekly)
-  # "both"    — merge auto-discovered + custom_list
-  mode: "both"
+# ─── Company Slugs ────────────────────────────────────────────────────────────
+# Curated lists of verified ATS slugs. Add/remove freely.
+#
+# To find a slug:
+#   Greenhouse → https://boards.greenhouse.io/{slug}/jobs
+#   Lever      → https://jobs.lever.co/{slug}
+#
+# Go to a company's careers page, click "Apply", and check the URL to find
+# which ATS they use and what slug they have.
 
-  # Custom Greenhouse AND Lever slugs to always include.
-  # Find a slug: the part after the last / in boards.greenhouse.io/SLUG or jobs.lever.co/SLUG
-  custom_list:
-    # Greenhouse
+companies:
+  greenhouse:
     - stripe
     - notion
     - figma
@@ -95,30 +96,128 @@ companies:
     - anthropic
     - scale
     - huggingface
-    - mistral
     - perplexity
     - cohere
+    - replicate
     - airbnb
     - coinbase
     - brex
     - rippling
     - retool
-    # Lever
+    - clerk
+    - resend
+    - datadog
+    - hashicorp
+    - mongodb
+    - elastic
+    - confluent
+    - cockroachlabs
+    - planetscale
+    - neon
+    - turso
+    - railway
+    - render
+    - fly
+    - deno
+    - cloudflare
+    - vercel
+    - netlify
+    - github
+    - gitlab
+    - jetbrains
+    - postman
+    - sentry
+    - grafana
+    - pagerduty
+    - segment
+    - mixpanel
+    - amplitude
+    - braze
+    - intercom
+    - zendesk
+    - notion
+    - linear
+    - height
+    - shortcut
+    - asana
+    - clickup
+    - loom
+    - miro
+    - figma
+    - framer
+    - webflow
+    - bubble
+    - airtable
+    - coda
+    - hex
+    - deepmind
+    - cohere
+    - mistral
+    - together
+    - anyscale
+    - modal
+    - banana
+    - replicate
+    - weights-biases
+    - scale
+    - labelbox
+    - snorkel
+    - arize
+    - whylabs
+    - determined-ai
+
+  lever:
     - netflix
     - spotify
     - discord
     - canva
     - databricks
     - snowflake
-    - airtable
+    - dbt-labs
+    - fivetran
+    - airbyte
+    - hightouch
+    - census
+    - rudderstack
     - loom
     - miro
     - zapier
-    - webflow
-    - framer
+    - make
+    - tray
+    - workato
+    - descript
+    - runway
+    - pika
+    - captions
+    - synthesia
+    - elevenlabs
+    - assemblyai
+    - deepgram
+    - speechmatics
     - ramp
     - carta
     - lattice
+    - rippling
+    - deel
+    - remote
+    - oyster
+    - pilot
+    - bench
+    - mercury
+    - brex
+    - arc
+    - found
+    - novo
+    - anduril
+    - palantir
+    - shield-ai
+    - saildrone
+    - skydio
+    - joby
+    - archer
+    - zipline
+    - nuro
+    - wayve
 
 
 telegram:

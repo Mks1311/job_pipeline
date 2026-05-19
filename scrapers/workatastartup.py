@@ -1,15 +1,18 @@
 """
 scrapers/workatastartup.py — YC Work at a Startup (WaaS) scraper.
 
-WaaS is a React SPA. This scraper tries the internal REST endpoints
-that the site uses. Falls back gracefully if the API shape changes.
-Rate-limit: add delays between requests to avoid being blocked.
+Scrapes job listings directly from https://www.workatastartup.com/jobs
+using BeautifulSoup. Does NOT use companies.json (broken endpoint).
+
+If this breaks, check the URL structure at workatastartup.com —
+YC occasionally changes their layout.
 """
 
 import logging
-import time
 from datetime import datetime, timezone
 from typing import Optional
+
+from bs4 import BeautifulSoup
 
 from database import make_job_id
 from models import Job
@@ -17,19 +20,24 @@ from scrapers.base import BaseScraper
 
 logger = logging.getLogger(__name__)
 
-# WaaS internal API used by the frontend
-JOBS_API = "https://www.workatastartup.com/jobs?&jobType=any&remote=any&limit=100"
-# Backup: company list JSON
-COMPANIES_API = "https://www.workatastartup.com/companies?batch=all"
+# Primary: jobs listing page
+JOBS_URL = "https://www.workatastartup.com/jobs"
+# Fallback: more scraping-friendly layout with query params
+JOBS_URL_FALLBACK = (
+    "https://www.workatastartup.com/jobs"
+    "?demographic=any&hasEquity=any&hasSalary=any"
+    "&jobType=any&layout=list-compact&remote=any&sortBy=date"
+)
 
 
 class WorkAtAStartupScraper(BaseScraper):
     """
     Scrapes job listings from YC's Work at a Startup board.
 
-    Note: WaaS is a React SPA. This scraper uses the site's internal
-    API endpoints. If those endpoints change, it degrades gracefully to
-    an empty result rather than crashing the pipeline.
+    Note: WaaS is a React SPA. This scraper attempts to parse the
+    server-rendered HTML. If the page requires full JS rendering,
+    it falls back to the list-compact layout URL which is more
+    scraping-friendly. Degrades gracefully to empty list.
     """
 
     def __init__(self) -> None:
@@ -37,76 +45,98 @@ class WorkAtAStartupScraper(BaseScraper):
 
     def scrape(self) -> list[Job]:
         """
-        Fetch YC WaaS jobs via the internal API.
+        Fetch YC WaaS jobs by scraping the jobs listing page.
 
         Returns:
             List of Job instances, or empty list if the site is unreachable.
         """
-        self.logger.info("Fetching Work at a Startup (YC) …")
+        self.logger.info("Fetching Work at a Startup (YC) jobs page ...")
 
-        jobs = self._try_jobs_api()
+        # Try primary URL first
+        jobs = self._scrape_jobs_page(JOBS_URL)
+        if jobs:
+            return jobs
+
+        # Fallback to list-compact layout
+        self.logger.info("Primary URL returned no jobs, trying fallback layout ...")
+        jobs = self._scrape_jobs_page(JOBS_URL_FALLBACK)
         if jobs:
             return jobs
 
         self.logger.warning(
-            "WaaS jobs API did not return usable data. "
-            "This source may need updating if the site changed."
+            "WaaS scraper could not extract jobs. "
+            "If this breaks, check the URL structure at workatastartup.com "
+            "-- YC occasionally changes their layout."
         )
         return []
 
-    # ─── Private helpers ──────────────────────────────────────────────────────
-
-    def _try_jobs_api(self) -> list[Job]:
+    def _scrape_jobs_page(self, url: str) -> list[Job]:
         """
-        Attempt to scrape jobs from the WaaS jobs endpoint.
+        Scrape jobs from a WaaS URL.
+
+        Args:
+            url: The WaaS jobs page URL to scrape.
 
         Returns:
             List of Job instances.
         """
-        from bs4 import BeautifulSoup
-
-        html = self.get_html(JOBS_API)
+        html = self.get_html(url)
         if not html:
             return []
 
         soup = BeautifulSoup(html, "html.parser")
         jobs: list[Job] = []
 
-        # WaaS renders job cards with a specific structure.
-        # Try to find job cards by common class names.
+        # Strategy 1: Look for job card elements
         for card in soup.select("[class*='job']"):
             job = self._parse_card(card)
             if job:
                 jobs.append(job)
 
-        # Fallback: look for any <a> tags with /jobs/ in href
+        # Strategy 2: fallback — find <a> tags linking to /jobs/
         if not jobs:
             seen_urls: set[str] = set()
             for link in soup.find_all("a", href=True):
                 href: str = link["href"]
-                if "/jobs/" in href:
-                    full_url = (
-                        href if href.startswith("http")
-                        else f"https://www.workatastartup.com{href}"
-                    )
-                    if full_url in seen_urls:
-                        continue
-                    seen_urls.add(full_url)
-                    title = link.get_text(strip=True)[:300]
-                    if not title:
-                        continue
-                    raw_id = href.split("/")[-1]
-                    jobs.append(Job(
-                        id=make_job_id("waaas", raw_id),
-                        source="waaas",
-                        company="YC Company",
-                        title=title,
-                        location="",
-                        department="",
-                        description="",
-                        apply_url=full_url,
-                        posted_at=datetime.now(timezone.utc).isoformat(),
-                    ))
+                if "/jobs/" not in href:
+                    continue
+                full_url = (
+                    href if href.startswith("http")
+                    else f"https://www.workatastartup.com{href}"
+                )
+                if full_url in seen_urls:
+                    continue
+                seen_urls.add(full_url)
+
+                # Try to extract info from parent elements
+                parent = link.find_parent(["div", "li", "tr"])
+                title = link.get_text(strip=True)[:300]
+                company = ""
+                location = ""
+
+                if parent:
+                    texts = [t.strip() for t in parent.stripped_strings]
+                    if len(texts) >= 2:
+                        title = texts[0][:300]
+                        company = texts[1][:200]
+                    if len(texts) >= 3:
+                        location = texts[2][:200]
+
+                if not title:
+                    continue
+
+                raw_id = href.rstrip("/").split("/")[-1]
+                jobs.append(Job(
+                    id=make_job_id("yc", raw_id),
+                    source="yc",
+                    company=company or "YC Company",
+                    title=title,
+                    location=location,
+                    department="",
+                    description="",
+                    apply_url=full_url,
+                    posted_at=datetime.now(timezone.utc).isoformat(),
+                ))
 
         self.logger.info("WaaS: %d jobs found.", len(jobs))
         return jobs
@@ -122,7 +152,6 @@ class WorkAtAStartupScraper(BaseScraper):
             Job instance, or None if required fields are missing.
         """
         try:
-            # Extract text elements from the card
             texts = [t.strip() for t in card.stripped_strings if t.strip()]
             if len(texts) < 2:
                 return None
@@ -141,11 +170,11 @@ class WorkAtAStartupScraper(BaseScraper):
             else:
                 return None
 
-            raw_id = apply_url.split("/")[-1]
+            raw_id = apply_url.rstrip("/").split("/")[-1]
 
             return Job(
-                id=make_job_id("waaas", raw_id),
-                source="waaas",
+                id=make_job_id("yc", raw_id),
+                source="yc",
                 company=company,
                 title=title,
                 location=location,

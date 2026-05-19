@@ -43,6 +43,10 @@ class LeverScraper(BaseScraper):
 
             data = self.get_json(url)
             if data is None:
+                self.logger.warning(
+                    "[Lever] Slug '%s' returned no data (404?) "
+                    "— consider removing it from config.yaml", slug
+                )
                 continue
 
             # Lever may return a list directly or {"data": [...]}

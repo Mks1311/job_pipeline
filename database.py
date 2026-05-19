@@ -5,7 +5,7 @@ database.py — SQLite persistence for jobs, companies, and pipeline runs.
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Generator, Optional
 
 import config as env_config
@@ -48,12 +48,9 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS companies (
                 slug TEXT PRIMARY KEY,
-                ats_type TEXT NOT NULL,
-                name TEXT DEFAULT '',
-                source TEXT DEFAULT '',
-                is_relevant INTEGER DEFAULT 0,
-                job_count INTEGER DEFAULT 0,
-                relevance_checked_at TEXT
+                ats_type TEXT,
+                name TEXT,
+                added_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -72,6 +69,35 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_jobs_posted ON jobs(posted);
             """
         )
+
+
+def sync_companies_from_config(greenhouse_slugs: list[str], lever_slugs: list[str]) -> None:
+    """
+    Upsert all slugs from config.yaml into the companies table.
+    Called at startup to keep the DB in sync with config.
+    """
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        for slug in greenhouse_slugs:
+            conn.execute(
+                """
+                INSERT INTO companies (slug, ats_type, name, added_at)
+                VALUES (?, 'greenhouse', ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET
+                    ats_type = 'greenhouse'
+                """,
+                (slug, slug, now),
+            )
+        for slug in lever_slugs:
+            conn.execute(
+                """
+                INSERT INTO companies (slug, ats_type, name, added_at)
+                VALUES (?, 'lever', ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET
+                    ats_type = 'lever'
+                """,
+                (slug, slug, now),
+            )
 
 
 def make_job_id(source: str, raw_id: str) -> str:
@@ -211,80 +237,6 @@ def log_run_end(
         )
 
 
-def upsert_company(company: Company) -> None:
-    """Insert or update company metadata (preserves relevance fields)."""
-    with _conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO companies (slug, ats_type, name, source)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(slug) DO UPDATE SET
-                ats_type = excluded.ats_type,
-                name = CASE WHEN excluded.name != '' THEN excluded.name ELSE companies.name END,
-                source = CASE WHEN excluded.source != '' THEN excluded.source ELSE companies.source END
-            """,
-            (company.slug, company.ats_type, company.name, company.source),
-        )
-
-
-def update_company_relevance(slug: str, is_relevant: int, job_count: int) -> None:
-    """Store relevance check result for a company."""
-    now = datetime.now(timezone.utc).isoformat()
-    with _conn() as conn:
-        conn.execute(
-            """
-            UPDATE companies SET
-                is_relevant = ?,
-                job_count = ?,
-                relevance_checked_at = ?
-            WHERE slug = ?
-            """,
-            (is_relevant, job_count, now, slug),
-        )
-
-
-def get_companies_needing_relevance_check(days: int = 7) -> list[Company]:
-    """Companies never checked or checked more than *days* ago."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    with _conn() as conn:
-        rows = conn.execute(
-            """
-            SELECT * FROM companies
-            WHERE relevance_checked_at IS NULL
-               OR relevance_checked_at < ?
-            ORDER BY COALESCE(relevance_checked_at, '1970-01-01') ASC
-            """,
-            (cutoff,),
-        ).fetchall()
-    return [_row_to_company(r) for r in rows]
-
-
-def get_relevant_companies(ats_type: str) -> list[Company]:
-    """Return companies marked relevant for the given ATS type."""
-    with _conn() as conn:
-        rows = conn.execute(
-            """
-            SELECT * FROM companies
-            WHERE ats_type = ? AND is_relevant = 1
-            ORDER BY job_count DESC, slug ASC
-            """,
-            (ats_type,),
-        ).fetchall()
-    return [_row_to_company(r) for r in rows]
-
-
-def _row_to_company(row: sqlite3.Row) -> Company:
-    return Company(
-        slug=row["slug"],
-        ats_type=row["ats_type"],
-        name=row["name"] or "",
-        source=row["source"] or "",
-        is_relevant=int(row["is_relevant"] or 0),
-        job_count=int(row["job_count"] or 0),
-        relevance_checked_at=row["relevance_checked_at"],
-    )
-
-
 def get_stats() -> dict:
     """Aggregate statistics for the stats CLI command."""
     with _conn() as conn:
@@ -298,9 +250,14 @@ def get_stats() -> dict:
         companies = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
         runs = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
 
+        # Last run timestamp
+        last_run_row = conn.execute(
+            "SELECT ended_at FROM runs WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        last_run = last_run_row[0] if last_run_row else "Never"
+
         bands = [
-            ("0-20%", 0.0, 0.20),
-            ("20-40%", 0.20, 0.40),
+            ("0-40%", 0.0, 0.40),
             ("40-60%", 0.40, 0.60),
             ("60-80%", 0.60, 0.80),
             ("80-100%", 0.80, 1.01),
@@ -336,7 +293,7 @@ def get_stats() -> dict:
             """
             SELECT company, COUNT(*) AS cnt FROM jobs
             WHERE company != ''
-            GROUP BY company ORDER BY cnt DESC LIMIT 10
+            GROUP BY company ORDER BY cnt DESC LIMIT 5
             """
         ).fetchall()
         top_companies = [(r["company"], r["cnt"]) for r in company_rows]
@@ -347,6 +304,7 @@ def get_stats() -> dict:
         "qualified_jobs": qualified_jobs,
         "companies": companies,
         "runs": runs,
+        "last_run": last_run,
         "score_distribution": score_distribution,
         "avg_by_source": avg_by_source,
         "top_skills": top_skills,

@@ -2,13 +2,12 @@
 pipeline.py — Orchestrates a full job intelligence pipeline run.
 
 Execution order:
-  1. Company discovery (if mode is auto/both)
-  2. Scrape all enabled sources
-  3. Filter jobs (title, location, blacklist, experience level, dedup)
-  4. Insert new jobs into DB
-  5. Score all new jobs: title cosine + description cosine + Jaccard skills
-  6. Post qualifying jobs to Telegram (or print in dry-run)
-  7. Log run stats
+  1. Scrape all enabled sources (Greenhouse, Lever, HN, RemoteOK, WaaS)
+  2. Filter jobs (title, location, blacklist, experience level, dedup)
+  3. Insert new jobs into DB
+  4. Score all new jobs: title cosine + description cosine + Jaccard skills
+  5. Post qualifying jobs to Telegram (or print in dry-run)
+  6. Log run stats
 """
 
 import logging
@@ -16,7 +15,6 @@ from datetime import datetime, timezone
 
 import database
 import matcher
-from company_discovery import CompanyDiscovery
 from config_loader import AppConfig
 from filter import filter_jobs
 from models import Job
@@ -35,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 def initialise(cfg: AppConfig) -> str:
     """
-    Perform one-time startup tasks: DB init, resume load, model load.
+    Perform one-time startup tasks: DB init, company sync, resume load, model load.
     Call this once before any pipeline runs.
 
     Args:
@@ -45,6 +43,12 @@ def initialise(cfg: AppConfig) -> str:
         Resume text string.
     """
     database.init_db()
+
+    # Sync curated company slugs from config.yaml into the DB
+    database.sync_companies_from_config(
+        cfg.companies.greenhouse,
+        cfg.companies.lever,
+    )
 
     resume_text = load_resume(cfg.resume_path)
     summary = get_resume_summary(resume_text)
@@ -58,7 +62,7 @@ def initialise(cfg: AppConfig) -> str:
 
 def run(cfg: AppConfig, dry_run: bool = False) -> dict:
     """
-    Execute a full pipeline run: discover → scrape → filter → score → post.
+    Execute a full pipeline run: scrape → filter → score → post.
 
     Args:
         cfg:     Application config.
@@ -75,20 +79,20 @@ def run(cfg: AppConfig, dry_run: bool = False) -> dict:
     }
 
     try:
-        # ── 1. Resolve slugs ─────────────────────────────────────────────────
-        gh_slugs, lv_slugs = _resolve_slugs(cfg)
+        gh_slugs = cfg.companies.greenhouse
+        lv_slugs = cfg.companies.lever
         stats["companies_checked"] = len(gh_slugs) + len(lv_slugs)
 
-        # ── 2. Scrape ────────────────────────────────────────────────────────
+        # ── 1. Scrape ────────────────────────────────────────────────────────
         raw_jobs = _scrape_all(cfg, gh_slugs, lv_slugs)
         stats["jobs_scraped"] = len(raw_jobs)
         logger.info("Total raw jobs scraped: %d", len(raw_jobs))
 
-        # ── 3. Filter ────────────────────────────────────────────────────────
+        # ── 2. Filter ────────────────────────────────────────────────────────
         passing_jobs, filtered_count = filter_jobs(raw_jobs, cfg)
         logger.info("%d passed filter, %d filtered out.", len(passing_jobs), filtered_count)
 
-        # ── 4. Insert new jobs ───────────────────────────────────────────────
+        # ── 3. Insert new jobs ───────────────────────────────────────────────
         new_jobs: list[Job] = []
         for job in passing_jobs:
             if database.upsert_job(job):
@@ -96,11 +100,11 @@ def run(cfg: AppConfig, dry_run: bool = False) -> dict:
         stats["jobs_new"] = len(new_jobs)
         logger.info("New jobs inserted: %d", len(new_jobs))
 
-        # ── 5. Score ─────────────────────────────────────────────────────────
+        # ── 4. Score ─────────────────────────────────────────────────────────
         if new_jobs:
             _score_and_store(new_jobs, cfg)
 
-        # ── 6. Post ──────────────────────────────────────────────────────────
+        # ── 5. Post ──────────────────────────────────────────────────────────
         posted = post_jobs(cfg, total_checked=stats["jobs_scraped"], dry_run=dry_run)
         stats["jobs_posted"] = posted
 
@@ -171,32 +175,6 @@ def _score_and_store(jobs: list[Job], cfg: AppConfig) -> None:
         "Scoring done: %d/%d jobs above threshold (%.2f).",
         above, len(jobs), cfg.similarity_threshold,
     )
-
-
-def _resolve_slugs(cfg: AppConfig) -> tuple[list[str], list[str]]:
-    """
-    Determine Greenhouse and Lever slugs based on companies.mode.
-
-    Returns:
-        Tuple of (greenhouse_slugs, lever_slugs).
-    """
-    custom = cfg.companies_custom_list
-
-    if cfg.companies_mode == "manual":
-        return custom, custom
-
-    discovery = CompanyDiscovery(target_titles=cfg.target_titles)
-    discovered = discovery.run_discovery()
-    auto_gh = discovered.get("greenhouse", [])
-    auto_lv = discovered.get("lever", [])
-
-    if cfg.companies_mode == "auto":
-        return auto_gh, auto_lv
-
-    # both
-    gh = list(dict.fromkeys(auto_gh + custom))
-    lv = list(dict.fromkeys(auto_lv + custom))
-    return gh, lv
 
 
 def _scrape_all(cfg: AppConfig, gh_slugs: list[str], lv_slugs: list[str]) -> list[Job]:

@@ -51,6 +51,10 @@ class GreenhouseScraper(BaseScraper):
 
             data = self.get_json(url)
             if data is None:
+                self.logger.warning(
+                    "[Greenhouse] Slug '%s' returned no data (404?) "
+                    "— consider removing it from config.yaml", slug
+                )
                 continue
 
             raw_jobs: list[dict] = data.get("jobs", []) if isinstance(data, dict) else []
